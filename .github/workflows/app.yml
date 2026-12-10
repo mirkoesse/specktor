@@ -1,0 +1,63 @@
+name: App desktop
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["app/**", "core/src/**", "core/Cargo.toml", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon + Intel)
+            os: macos-14
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+      - name: Build
+        working-directory: app
+        run: tauri build --target ${{ matrix.target }}
+      - name: Raccolta pacchetti
+        shell: bash
+        run: |
+          mkdir -p dist
+          B=app/src-tauri/target/${{ matrix.target }}/release/bundle
+          cp $B/dmg/*.dmg dist/ 2>/dev/null || true
+          cp $B/nsis/*.exe dist/ 2>/dev/null || true
+          cp $B/msi/*.msi dist/ 2>/dev/null || true
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Specktor-${{ runner.os }}
+          path: dist/*
+      - name: Release (solo per i tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: docs/RELEASE_NOTES.md

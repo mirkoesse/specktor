@@ -1,0 +1,7 @@
+target/
+core/corpus/
+corpus/
+app/src-tauri/gen/
+*.dmg
+.DS_Store
+__pycache__/

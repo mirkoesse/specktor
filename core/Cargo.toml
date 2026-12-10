@@ -1,0 +1,28 @@
+[package]
+name = "specktor-core"
+version = "0.1.0"
+edition = "2021"
+description = "Motore di analisi spettrale e rilevamento transcodifiche per Specktor"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "specktor_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "specktor-cli"
+path = "src/main.rs"
+
+[features]
+default = ["native"]
+# decodifica in Rust puro (usata dalle app)
+native = ["dep:symphonia"]
+# decodifica tramite ffmpeg/ffprobe installati (formati extra, test)
+ffmpeg = []
+
+[dependencies]
+symphonia = { version = "0.5", features = ["all"], optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true

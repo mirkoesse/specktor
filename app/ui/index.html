@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Specktor</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo"></span>Specktor</div>
+    <div class="actions">
+      <button id="btn-open" class="btn" data-i18n="app.open"></button>
+      <div class="seg" id="seg-mode">
+        <button data-mode="single" data-i18n="app.single"></button>
+        <button data-mode="compare" data-i18n="app.compare"></button>
+      </div>
+      <div class="seg" id="seg-count" hidden>
+        <button data-count="2" data-i18n="app.tracks2"></button>
+        <button data-count="3" data-i18n="app.tracks3"></button>
+      </div>
+      <div class="seg" id="seg-layout" hidden>
+        <button data-layout="stack" data-i18n="app.layout.stack"></button>
+        <button data-layout="windows" data-i18n="app.layout.windows"></button>
+      </div>
+      <button id="btn-clear" class="btn ghost" data-i18n="app.clear"></button>
+      <select id="lang" aria-label="Language"></select>
+    </div>
+  </header>
+
+  <main id="main"></main>
+
+  <footer id="summary" hidden></footer>
+  <div id="drag-veil" hidden></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
