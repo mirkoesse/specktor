@@ -2,9 +2,10 @@
 
 Analizzatore di spettro per DJ, sulla scia di Spek, con in più:
 
-- **confronto** di 2–3 tracce, affiancate o in finestre separate, con cursore sincronizzato;
+- **confronto** di 2–3 tracce, disposte in verticale o in orizzontale, con cursore sincronizzato;
+- **download dello spettro** in PNG (singola traccia o tutto il confronto);
 - **voto di qualità** (A+…F) e descrizione di **come suona** la traccia;
-- **alert anti-truffa**: probabilità che un WAV/FLAC/AIFF sia in realtà un MP3/AAC/OGG riconvertito, un falso hi-res (sovracampionato) o un falso 24 bit;
+- **alert anti-truffa** (es. "Possibile conversione da MP3 320 a WAV"): probabilità che un WAV/FLAC/AIFF sia in realtà un MP3/AAC/OGG riconvertito, un falso hi-res (sovracampionato) o un falso 24 bit;
 - nativo per **Apple Silicon** e Intel, **Windows**; interfaccia in 12 lingue.
 
 ## Download
@@ -16,7 +17,7 @@ Le app si scaricano dalla pagina **Releases** del repository. Le versioni di pro
 | Cartella | Contenuto |
 |---|---|
 | `core/` | Motore di analisi in Rust: decodifica (symphonia), FFT, spettrogramma, rilevamento. Include `specktor-cli`. |
-| `app/src-tauri/` | App desktop (Tauri 2): finestre, trascinamento file, comandi verso il motore. |
+| `app/src-tauri/` | App desktop (Tauri 2): trascinamento file, salvataggio PNG, comandi verso il motore. |
 | `app/ui/` | Interfaccia: HTML/CSS/JS senza framework, spettrogramma su canvas, traduzioni in `i18n.js`. |
 | `tools/` | Corpus di test (`make_corpus.py`), verifica del rilevatore (`eval.py`), anteprime (`mockup.py`). |
 

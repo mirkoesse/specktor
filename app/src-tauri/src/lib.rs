@@ -2,10 +2,6 @@
 
 use base64::Engine;
 use serde::Serialize;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Colonne massime inviate all'interfaccia (lo spettrogramma viene ridotto prendendo il massimo).
 const MAX_COLS: usize = 2400;
@@ -64,43 +60,18 @@ async fn analyze(path: String) -> Result<AnalysisDto, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[derive(Default)]
-struct Pending(Mutex<HashMap<String, Vec<String>>>);
-
-static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
-
-/// Apre una nuova finestra con i file indicati (modalità "finestre separate").
+/// Salva il PNG dello spettro nel percorso scelto dall'utente.
 #[tauri::command]
-fn open_window(app: tauri::AppHandle, files: Vec<String>) -> Result<(), String> {
-    let n = NEXT_WINDOW.fetch_add(1, Ordering::SeqCst);
-    let label = format!("track{n}");
-    let title = files
-        .first()
-        .and_then(|f| std::path::Path::new(f).file_name())
-        .map(|s| format!("Specktor — {}", s.to_string_lossy()))
-        .unwrap_or_else(|| "Specktor".into());
-    app.state::<Pending>().0.lock().unwrap().insert(label.clone(), files);
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title(title)
-        .inner_size(1100.0, 640.0)
-        .min_inner_size(800.0, 480.0)
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// Una finestra appena aperta chiede quali file deve mostrare.
-#[tauri::command]
-fn pending_files(window: tauri::Window, state: tauri::State<Pending>) -> Vec<String> {
-    state.0.lock().unwrap().remove(window.label()).unwrap_or_default()
+fn save_png(path: String, data: String) -> Result<(), String> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("salvataggio non riuscito: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Pending::default())
-        .invoke_handler(tauri::generate_handler![analyze, open_window, pending_files])
+        .invoke_handler(tauri::generate_handler![analyze, save_png])
         .run(tauri::generate_context!())
         .expect("errore all'avvio di Specktor");
 }

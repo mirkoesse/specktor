@@ -10,7 +10,7 @@ const ALERT_COLOR = { clean: "#2fbf71", low: "#e2c044", medium: "#f08a24", high:
 const state = {
   mode: "single",       // "single" | "compare"
   count: 2,             // tracce nel confronto
-  layout: "stack",      // "stack" | "windows"
+  layout: "vertical",   // "vertical" (una sotto l'altra) | "horizontal" (una accanto all'altra)
   tracks: [],           // { path, name, status, data, error, img }
   hoverTime: null,      // secondi, condiviso tra i pannelli
 };
@@ -19,7 +19,8 @@ const state = {
 function load(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }
 function save(k, v) { try { localStorage.setItem(k, v); } catch {} }
 state.count = +load("count", 2);
-state.layout = load("layout", "stack");
+state.layout = load("layout2", "vertical");
+if (!["vertical", "horizontal"].includes(state.layout)) state.layout = "vertical";
 setLang(load("lang", detectLang()));
 
 /* ---------- palette (uguale al motore) ---------- */
@@ -53,12 +54,6 @@ async function addFiles(paths, slot = null) {
   const cap = state.mode === "compare" ? state.count : 1;
   paths = paths.slice(0, 3);
 
-  if (state.layout === "windows" && state.mode === "compare" && invoke) {
-    // finestre separate: la prima traccia qui, le altre in finestre nuove
-    const [first, ...rest] = paths;
-    for (const p of rest) invoke("open_window", { files: [p] }).catch(console.error);
-    paths = [first];
-  }
 
   if (state.mode === "single") { state.tracks = []; slot = 0; }
   for (const p of paths) {
@@ -125,6 +120,7 @@ const panels = []; // { tr, plot, base, over, tip }
 
 function render() {
   translatePage();
+  const ready = state.tracks.filter((t) => t && t.status === "ok");
   $("#seg-count").hidden = $("#seg-layout").hidden = state.mode !== "compare";
   for (const b of document.querySelectorAll("#seg-mode button")) b.classList.toggle("on", b.dataset.mode === state.mode);
   for (const b of document.querySelectorAll("#seg-count button")) b.classList.toggle("on", +b.dataset.count === state.count);
@@ -132,9 +128,10 @@ function render() {
 
   const main = $("#main");
   main.innerHTML = "";
+  main.classList.toggle("horizontal", state.mode === "compare" && state.layout === "horizontal");
+  $("#btn-shot-all").hidden = state.mode !== "compare" || ready.length < 2;
   panels.length = 0;
   const slots = state.mode === "compare" ? state.count : 1;
-  const ready = state.tracks.filter((t) => t && t.status === "ok");
 
   if (state.mode === "single" && !state.tracks[0]) {
     const d = el("div", "drop", `<div class="big">${t("drop.title")}</div><div>${t("drop.sub")}</div><div class="formats">${t("drop.formats")}</div>`);
@@ -180,8 +177,11 @@ function trackView(tr, i, ready) {
   } else {
     const base = el("canvas"), over = el("canvas"), tip = el("div", "tip");
     tip.hidden = true;
-    plot.append(base, over, tip);
-    const p = { tr, plot, base, over, tip };
+    const shot = el("button", "shot", "⤓");
+    shot.title = t("app.shot");
+    plot.append(base, over, tip, shot);
+    const p = { tr, plot, base, over, tip, slot: i };
+    shot.onclick = () => exportSpectra([p], tr.name.replace(/\.[^.]+$/, "") + "-spettro");
     panels.push(p);
     over.addEventListener("mousemove", (e) => hover(p, e));
     over.addEventListener("mouseleave", () => { state.hoverTime = null; tip.hidden = true; drawOverlays(); });
@@ -195,10 +195,37 @@ function evidenceText(e) {
   return t("ev." + e.code) + (e.detail ? ` (${esc(e.detail)})` : "");
 }
 
+const SRC_SHORT = {
+  mp3_320: "MP3 320", mp3_256: "MP3 256", mp3_192_256: "MP3 192", lossy_160_192: "MP3 160–192 / AAC",
+  mp3_128: "MP3 128", lossy_112: "MP3 96–112", lossy_le96: "MP3 ≤ 96",
+};
+
+function targetName(r) {
+  const ext = (r.file.split(".").pop() || "").toUpperCase();
+  if (["WAV", "WAVE"].includes(ext)) return "WAV";
+  if (["AIF", "AIFF", "AIFC"].includes(ext)) return "AIFF";
+  if (r.codec === "alac") return "ALAC";
+  if (r.codec === "flac") return "FLAC";
+  return ext || r.codec.toUpperCase();
+}
+
+/** Testo dell'alert: dice da cosa a cosa sarebbe stata convertita la traccia. */
 function alertText(r) {
+  if (r.alert === "clean") return t("alert.clean");
   const codes = r.evidence.map((e) => e.code);
-  if (r.alert !== "clean" && codes.every((c) => c === "upsampled" || c === "padded_bits")) return t("alert.fake_hires");
-  return t("alert." + r.alert);
+  const lvl = r.alert; // low | medium | high
+  if (codes.includes("lossy_upconverted")) {
+    return t("alert.conv." + lvl, { from: SRC_SHORT[r.source] || "MP3", to: `${r.codec.toUpperCase()} ${r.bitrate_kbps || ""} kbps`.trim() });
+  }
+  if (codes.includes("lowpass_cutoff") || codes.includes("hf_holes")) {
+    const from = codes.includes("lowpass_cutoff") ? (SRC_SHORT[r.source] || "MP3") : "MP3/OGG";
+    return t("alert.conv." + lvl, { from, to: targetName(r) });
+  }
+  // solo falso hi-res: 44,1 kHz / 16 bit gonfiati
+  const fromRate = r.true_rate_hz ? fmtNum(r.true_rate_hz / 1000, r.true_rate_hz % 1000 ? 1 : 0) + " kHz" : fmtNum(r.sample_rate / 1000, 0) + " kHz";
+  const fromBits = r.effective_bits && r.bits && r.effective_bits < r.bits ? ` / ${r.effective_bits} bit` : (r.bits ? ` / ${r.bits} bit` : "");
+  const to = `${fmtNum(r.sample_rate / 1000, r.sample_rate % 1000 ? 1 : 0)} kHz${r.bits ? " / " + r.bits + " bit" : ""}`;
+  return t("alert.conv." + lvl, { from: fromRate + fromBits, to });
 }
 
 function isLosslessCodec(c) {
@@ -265,8 +292,7 @@ function niceStep(range, target) {
 
 function drawAll() { for (const p of panels) drawBase(p); drawOverlays(); }
 
-function sizeCanvas(cv, w, h) {
-  const dpr = window.devicePixelRatio || 1;
+function sizeCanvas(cv, w, h, dpr = window.devicePixelRatio || 1) {
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -274,13 +300,13 @@ function sizeCanvas(cv, w, h) {
 }
 
 function geom(p) {
-  const w = p.plot.clientWidth, h = p.plot.clientHeight;
+  const w = p.fixed ? p.fixed.w : p.plot.clientWidth, h = p.fixed ? p.fixed.h : p.plot.clientHeight;
   return { w, h, x: M.l, y: M.t, pw: Math.max(10, w - M.l - M.r), ph: Math.max(10, h - M.t - M.b) };
 }
 
-function drawBase(p) {
+function drawBase(p, dpr) {
   const g = geom(p);
-  const ctx = sizeCanvas(p.base, g.w, g.h);
+  const ctx = sizeCanvas(p.base, g.w, g.h, dpr);
   const r = p.tr.data.report, sg = p.tr.data.spectrogram;
   const nyq = r.sample_rate / 2000, dur = r.duration_s || sg.cols * sg.seconds_per_col;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, g.w, g.h);
@@ -293,7 +319,7 @@ function drawBase(p) {
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   for (let f = 0; f <= nyq + 1e-6; f += fs) {
     const y = g.y + g.ph - (f / nyq) * g.ph;
-    ctx.fillText(fmtNum(f, fs < 1 ? 1 : 0), g.x - 6, y);
+    ctx.fillText(fmtNum(f, Number.isInteger(fs) ? 0 : 1), g.x - 6, y);
     ctx.beginPath(); ctx.moveTo(g.x - 3, y + .5); ctx.lineTo(g.x, y + .5); ctx.stroke();
   }
   ctx.save(); ctx.translate(12, g.y + g.ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("kHz", 0, 0); ctx.restore();
@@ -364,6 +390,75 @@ function drawOverlays(active) {
   }
 }
 
+/* ---------- esportazione PNG dello spettro ---------- */
+function panelImage(p, size) {
+  // spettrogramma con assi e legenda + intestazione con nome e formato
+  const scale = 2;
+  const head = 48;
+  const g = { w: size.w, h: size.h };
+  const cv = document.createElement("canvas");
+  cv.width = g.w * scale; cv.height = (g.h + head) * scale;
+  const ctx = cv.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, g.w, g.h + head);
+  const tmp = { ...p, base: document.createElement("canvas"), fixed: size };
+  drawBase(tmp, scale); // ridisegnato ad alta risoluzione
+  ctx.drawImage(tmp.base, 0, head, g.w, g.h);
+  const r = p.tr.data.report;
+  const fit = (text, max) => {
+    if (ctx.measureText(text).width <= max) return text;
+    while (text.length > 4 && ctx.measureText(text + "…").width > max) text = text.slice(0, -1);
+    return text + "…";
+  };
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#e8e8ea"; ctx.font = "bold 14px -apple-system, Segoe UI, sans-serif";
+  const label = state.mode === "compare" ? LETTERS[p.slot] + "  " : "";
+  ctx.fillText(fit(label + p.tr.name, g.w - 24), 12, 16);
+  const info = `${r.codec} · ${fmtNum(r.sample_rate / 1000, r.sample_rate % 1000 ? 1 : 0)} kHz · ${r.bits ? r.bits + " bit" : (r.bitrate_kbps || "?") + " kbps"} · ${fmtTime(r.duration_s)}`;
+  ctx.font = "12px -apple-system, Segoe UI, sans-serif"; ctx.fillStyle = "#9aa0a8";
+  ctx.fillText(fit(info, g.w - 110), 12, 35);
+  ctx.textAlign = "right"; ctx.fillStyle = "#5c616b";
+  ctx.fillText("Specktor", g.w - 12, 35);
+  return { cv, w: g.w * scale, h: (g.h + head) * scale };
+}
+
+async function exportSpectra(list, name) {
+  if (!list.length) return;
+  const horiz = list.length > 1 && state.layout === "horizontal";
+  // dimensione fissa e uguale per tutti, indipendente dalla finestra
+  const size = list.length === 1 ? { w: 1400, h: 600 } : horiz ? { w: 760, h: 720 } : { w: 1400, h: 460 };
+  const imgs = list.map((p) => panelImage(p, size));
+  const gap = 8;
+  const W = horiz ? imgs.reduce((a, i) => a + i.w, 0) + gap * (imgs.length - 1) : Math.max(...imgs.map((i) => i.w));
+  const H = horiz ? Math.max(...imgs.map((i) => i.h)) : imgs.reduce((a, i) => a + i.h, 0) + gap * (imgs.length - 1);
+  const out = document.createElement("canvas");
+  out.width = W; out.height = H;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#121417"; ctx.fillRect(0, 0, W, H);
+  let o = 0;
+  for (const i of imgs) {
+    if (horiz) { ctx.drawImage(i.cv, o, 0); o += i.w + gap; } else { ctx.drawImage(i.cv, 0, o); o += i.h + gap; }
+  }
+  const dataUrl = out.toDataURL("image/png");
+  const fileName = name.replace(/[^\p{L}\p{N} ._-]/gu, "_") + ".png";
+  if (T) {
+    const path = await T.dialog.save({ defaultPath: fileName, filters: [{ name: "PNG", extensions: ["png"] }] });
+    if (!path) return;
+    try {
+      await invoke("save_png", { path, data: dataUrl.split(",")[1] });
+      toast(t("app.saved"));
+    } catch (e) { toast(String(e)); }
+  } else {
+    const a = document.createElement("a"); a.href = dataUrl; a.download = fileName; a.click();
+  }
+}
+
+function toast(msg) {
+  const n = el("div", "toast", esc(msg));
+  document.body.append(n);
+  setTimeout(() => n.remove(), 2600);
+}
+
 /* ---------- trascinamento file ---------- */
 function slotAt(x, y) {
   const node = document.elementFromPoint(x, y);
@@ -400,7 +495,8 @@ function bindUi() {
   $("#btn-clear").onclick = () => { state.tracks = []; render(); };
   for (const b of document.querySelectorAll("#seg-mode button")) b.onclick = () => setMode(b.dataset.mode);
   for (const b of document.querySelectorAll("#seg-count button")) b.onclick = () => setMode("compare", +b.dataset.count);
-  for (const b of document.querySelectorAll("#seg-layout button")) b.onclick = () => { state.layout = b.dataset.layout; save("layout", state.layout); render(); };
+  for (const b of document.querySelectorAll("#seg-layout button")) b.onclick = () => { state.layout = b.dataset.layout; save("layout2", state.layout); render(); };
+  $("#btn-shot-all").onclick = () => exportSpectra(panels, "Specktor-confronto");
   const sel = $("#lang");
   for (const [code, name] of LANGS) sel.append(new Option(name, code));
   sel.value = currentLang();
@@ -416,8 +512,6 @@ async function start() {
   render();
   await setupDragDrop();
   if (invoke) {
-    const files = await invoke("pending_files");
-    if (files.length) addFiles(files);
   } else if (window.SPECKTOR_DEMO) {
     setMode("compare", window.SPECKTOR_DEMO.length);
     window.SPECKTOR_DEMO.forEach((d, i) => { const tr = { path: d.report.file, name: baseName(d.report.file), status: "ok", data: d }; tr.img = buildImage(d.spectrogram); state.tracks[i] = tr; });
